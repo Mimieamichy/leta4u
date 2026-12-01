@@ -1,11 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { JournalCard } from "@/components/journal/JournalCard";
 import { useDemo } from "@/components/DemoProvider";
+import { Journal } from "@/lib/types";
 
 export default function MyJournalsPage() {
   const {
@@ -13,9 +14,26 @@ export default function MyJournalsPage() {
     getOwnedJournals,
     getJournalMemoryCount,
     getJournalDays,
+    deleteJournal,
   } = useDemo();
+  const [journalToDelete, setJournalToDelete] = useState<Journal | null>(null);
 
   const ownedJournals = getOwnedJournals();
+
+  useEffect(() => {
+    if (!journalToDelete) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setJournalToDelete(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [journalToDelete]);
+
+  const handleConfirmDelete = () => {
+    if (!journalToDelete) return;
+    deleteJournal(journalToDelete.id);
+    setJournalToDelete(null);
+  };
 
   return (
     <AppShell
@@ -49,10 +67,75 @@ export default function MyJournalsPage() {
               memoryCount={getJournalMemoryCount(journal.id)}
               dayCount={getJournalDays(journal.id).length}
               role="owner"
+              onDelete={setJournalToDelete}
             />
           ))}
         </div>
       )}
+
+      {journalToDelete ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-journal-title"
+          onClick={() => setJournalToDelete(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2E2B1A]/70 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-[#474329]/15 bg-[#F0E5DB] text-[#474329] p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-red-600/15 text-red-700">
+                  <Trash2 className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <h2
+                  id="delete-journal-title"
+                  className="font-serif text-2xl text-[#474329]"
+                >
+                  Delete journal?
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setJournalToDelete(null)}
+                aria-label="Close delete confirmation"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[#6E694C] hover:bg-[#474329]/8 hover:text-[#474329]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm text-[#595438] leading-relaxed">
+              Are you sure you want to delete{" "}
+              <span className="font-semibold text-[#474329]">
+                {journalToDelete.title}
+              </span>
+              ? All days, notes, photos, and voice notes inside will be
+              permanently removed.
+            </p>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setJournalToDelete(null)}
+                className="min-h-[44px] rounded-full border border-[#474329]/20 bg-white px-5 text-sm font-medium text-[#474329] hover:bg-[#E6D9CC] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="min-h-[44px] rounded-full bg-red-700 px-5 text-sm font-semibold text-white hover:bg-red-800 transition-colors"
+              >
+                Delete Journal
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
 }

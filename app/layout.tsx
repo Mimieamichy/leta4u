@@ -19,6 +19,13 @@ export const metadata: Metadata = {
   },
   description:
     "A private digital memory space where two best friends can document their lives, preserve memories, and keep personal journals truly private.",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "32x32" },
+    ],
+    apple: "/icon.svg",
+  },
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,

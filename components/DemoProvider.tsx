@@ -158,6 +158,7 @@ interface DemoContextValue {
     updates: { title: string; body: string }
   ) => boolean;
   deleteEntry: (entryId: string) => boolean;
+  deleteJournal: (journalId: string) => boolean;
   updateDisplayName: (
     displayName: string
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -1055,6 +1056,44 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     [useRemote, authUser, remoteState.entries, remoteState.journals]
   );
 
+  const deleteJournal = useCallback(
+    (journalId: string): boolean => {
+      if (useRemote && authUser) {
+        const target = remoteState.journals.find((j) => j.id === journalId);
+        if (!target || target.ownerId !== authUser.id) return false;
+
+        setRemoteState((prev) => ({
+          ...prev,
+          journals: prev.journals.filter((j) => j.id !== journalId),
+          days: prev.days.filter((d) => d.journalId !== journalId),
+          entries: prev.entries.filter((e) => e.journalId !== journalId),
+          members: prev.members.filter((m) => m.journalId !== journalId),
+          invitations: prev.invitations.filter(
+            (i) => i.journalId !== journalId
+          ),
+        }));
+        const supabase = createSupabaseBrowserClient();
+        void supabase.from("journals").delete().eq("id", journalId);
+        return true;
+      }
+
+      const current = readClientSnapshot();
+      const target = current.journals.find((j) => j.id === journalId);
+      if (!target || target.ownerId !== current.currentUserId) return false;
+
+      writeClientState((prev) => ({
+        ...prev,
+        journals: prev.journals.filter((j) => j.id !== journalId),
+        days: prev.days.filter((d) => d.journalId !== journalId),
+        entries: prev.entries.filter((e) => e.journalId !== journalId),
+        members: prev.members.filter((m) => m.journalId !== journalId),
+        invitations: prev.invitations.filter((i) => i.journalId !== journalId),
+      }));
+      return true;
+    },
+    [useRemote, authUser, remoteState.journals]
+  );
+
   const createPhotoEntry = useCallback(
     (input: CreatePhotoEntryInput): JournalEntry | null => {
       const current = readClientSnapshot();
@@ -1488,6 +1527,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       updateUnifiedEntry,
       updateNote,
       deleteEntry,
+      deleteJournal,
       updateDisplayName,
     };
   }, [
@@ -1510,6 +1550,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     updateUnifiedEntry,
     updateNote,
     deleteEntry,
+    deleteJournal,
     updateDisplayName,
   ]);
 
