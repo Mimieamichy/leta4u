@@ -414,40 +414,95 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       setLoadedRemoteUserId(authUser.id);
       lastRemoteFetchRef.current = Date.now();
 
-      // Phase 2: Fetch media attachments separately so large base64 payloads
-      // never block or fail the initial journal list load on mobile.
-      const attachmentsRes = await supabase.from("attachments").select("*");
-      if (attachmentsRes.error) {
+      // Phase 2: Fetch attachment metadata first (tiny payload), then fetch
+      // media `path` payloads in small batches so large base64 images/VNs
+      // never hit PostgREST timeouts or mobile response limits.
+      const metaRes = await supabase
+        .from("attachments")
+        .select("id, entry_id, kind, mime, caption, duration_sec, created_at");
+
+      if (metaRes.error) {
         console.error(
-          "Failed to fetch attachments:",
-          attachmentsRes.error.message
+          "Failed to fetch attachment metadata:",
+          metaRes.error.message
         );
         return;
       }
 
-      const attsByEntry = new Map<string, Attachment[]>();
-      for (const a of attachmentsRes.data ?? []) {
-        const list = attsByEntry.get(a.entry_id as string) ?? [];
-        list.push({
-          id: a.id as string,
-          entryId: a.entry_id as string,
-          kind: a.kind as "photo" | "voice",
-          url: a.path as string,
-          mime: a.mime as string,
-          caption: (a.caption as string | null) ?? undefined,
-          durationSec: (a.duration_sec as number | null) ?? undefined,
-          createdAt: a.created_at as string,
-        });
-        attsByEntry.set(a.entry_id as string, list);
-      }
+      const metaRows = metaRes.data ?? [];
+      if (metaRows.length === 0) return;
 
-      setRemoteState((prev) => ({
-        ...prev,
-        entries: prev.entries.map((e) => ({
-          ...e,
-          attachments: attsByEntry.get(e.id) ?? [],
-        })),
-      }));
+      const metaById = new Map(
+        metaRows.map((a) => [a.id as string, a])
+      );
+      const pathById = new Map<string, string>();
+
+      const applyLoadedAttachments = () => {
+        const attsByEntry = new Map<string, Attachment[]>();
+        for (const a of metaRows) {
+          const attId = a.id as string;
+          const url = pathById.get(attId);
+          if (!url) continue;
+          const list = attsByEntry.get(a.entry_id as string) ?? [];
+          list.push({
+            id: attId,
+            entryId: a.entry_id as string,
+            kind: a.kind as "photo" | "voice",
+            url,
+            mime: a.mime as string,
+            caption: (a.caption as string | null) ?? undefined,
+            durationSec: (a.duration_sec as number | null) ?? undefined,
+            createdAt: a.created_at as string,
+          });
+          attsByEntry.set(a.entry_id as string, list);
+        }
+
+        setRemoteState((prev) => ({
+          ...prev,
+          entries: prev.entries.map((e) => {
+            const loaded = attsByEntry.get(e.id);
+            if (!loaded || loaded.length === 0) return e;
+            const loadedIds = new Set(loaded.map((l) => l.id));
+            const keptExisting = e.attachments.filter(
+              (att) => !loadedIds.has(att.id) && metaById.has(att.id)
+            );
+            return {
+              ...e,
+              attachments: [...loaded, ...keptExisting],
+            };
+          }),
+        }));
+      };
+
+      const ids = metaRows.map((a) => a.id as string);
+      const BATCH_SIZE = 2;
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        const batchIds = ids.slice(i, i + BATCH_SIZE);
+        const batchRes = await supabase
+          .from("attachments")
+          .select("id, path")
+          .in("id", batchIds);
+
+        if (!batchRes.error && batchRes.data) {
+          for (const row of batchRes.data) {
+            if (row.path) pathById.set(row.id as string, row.path as string);
+          }
+          applyLoadedAttachments();
+        } else {
+          // Fallback to 1-by-1 fetch if a batch of 2 is too large
+          for (const singleId of batchIds) {
+            const singleRes = await supabase
+              .from("attachments")
+              .select("id, path")
+              .eq("id", singleId)
+              .maybeSingle();
+            if (!singleRes.error && singleRes.data?.path) {
+              pathById.set(singleId, singleRes.data.path as string);
+              applyLoadedAttachments();
+            }
+          }
+        }
+      }
     } catch (err) {
       console.error(
         "Failed to load journal data:",
