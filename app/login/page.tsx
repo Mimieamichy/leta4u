@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useAuth } from "@/components/AuthProvider";
 import { sanitizeRelativeRedirect } from "@/lib/url-safety";
 
 const PASSWORD_REGEX = /^.{8,}$/;
@@ -13,6 +13,7 @@ const PASSWORD_REGEX = /^.{8,}$/;
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshAuth } = useAuth();
   const safeNext = sanitizeRelativeRedirect(
     searchParams.get("next"),
     "/journal"
@@ -84,7 +85,7 @@ function LoginContent() {
               "Unable to complete sign up. Please check your details and try again."
           );
         } else if (data.hasSession) {
-          await createSupabaseBrowserClient().auth.getSession();
+          await refreshAuth();
           router.refresh();
           router.push(safeNext);
         } else {
@@ -104,7 +105,7 @@ function LoginContent() {
         if (!res.ok) {
           setError(data.error ?? "Invalid email or password.");
         } else {
-          await createSupabaseBrowserClient().auth.getSession();
+          await refreshAuth();
           router.refresh();
           router.push(safeNext);
         }

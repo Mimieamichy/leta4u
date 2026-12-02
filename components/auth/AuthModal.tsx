@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, X } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useAuth } from "@/components/AuthProvider";
 
 export type AuthMode = "login" | "signup";
 
@@ -18,6 +18,7 @@ interface AuthModalProps {
 
 export function AuthModal({ open, initialMode, onClose }: AuthModalProps) {
   const router = useRouter();
+  const { refreshAuth } = useAuth();
   const closeRef = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [displayName, setDisplayName] = useState("");
@@ -102,7 +103,7 @@ export function AuthModal({ open, initialMode, onClose }: AuthModalProps) {
               "Unable to complete sign up. Please check your details and try again."
           );
         } else if (data.hasSession) {
-          await createSupabaseBrowserClient().auth.getSession();
+          await refreshAuth();
           onClose();
           router.refresh();
           router.push("/journal");
@@ -123,7 +124,7 @@ export function AuthModal({ open, initialMode, onClose }: AuthModalProps) {
         if (!res.ok) {
           setError(data.error ?? "Invalid email or password.");
         } else {
-          await createSupabaseBrowserClient().auth.getSession();
+          await refreshAuth();
           onClose();
           router.refresh();
           router.push("/journal");
