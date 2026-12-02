@@ -13,7 +13,7 @@ function InviteAcceptContent() {
   const router = useRouter();
   const token = params?.token ?? "";
   const { user, loading: authLoading, isSupabaseAuth } = useAuth();
-  const { acceptDemoInvitationByToken } = useDemo();
+  const { acceptDemoInvitationByToken, refreshData } = useDemo();
 
   const [accepting, setAccepting] = useState(false);
   const [error, setError] = useState("");
@@ -38,6 +38,7 @@ function InviteAcceptContent() {
           setAccepting(false);
           return;
         }
+        await refreshData();
         router.push(`/journal/${journalId}`);
         return;
       } catch (err) {

@@ -11,7 +11,6 @@ import {
   Settings,
   Users,
 } from "lucide-react";
-import { useDemo } from "@/components/DemoProvider";
 import { useAuth } from "@/components/AuthProvider";
 import { SignOutConfirmModal } from "@/components/auth/SignOutConfirmModal";
 
@@ -38,7 +37,6 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, users, switchUser } = useDemo();
   const { user: authUser, isSupabaseAuth, signOut } = useAuth();
   const [signOutOpen, setSignOutOpen] = useState(false);
   const isAuthenticated = isSupabaseAuth && Boolean(authUser);
@@ -72,11 +70,6 @@ export function AppShell({
             >
               leta4u
             </Link>
-            {!isAuthenticated ? (
-              <span className="rounded-full bg-[#474329]/8 px-2.5 py-1 text-[11px] font-medium text-[#595438]">
-                Demo
-              </span>
-            ) : null}
           </div>
 
           <nav aria-label="Main navigation" className="mt-8 space-y-1">
@@ -124,35 +117,12 @@ export function AppShell({
               </button>
             </div>
           ) : (
-            <div className="rounded-xl bg-[#F0E5DB] border border-[#474329]/10 p-3">
-              <p className="text-[11px] uppercase tracking-wider text-[#6E694C] font-medium">
-                Demo View
-              </p>
-              <div className="mt-2 grid grid-cols-2 gap-1.5">
-                {users.map((user) => {
-                  const selected = user.id === currentUser.id;
-                  return (
-                    <button
-                      key={user.id}
-                      type="button"
-                      onClick={() => switchUser(user.id)}
-                      aria-pressed={selected}
-                      className={`min-h-[38px] rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#474329] ${
-                        selected
-                          ? "bg-[#474329] text-[#F0E5DB]"
-                          : "bg-[#E6D9CC] text-[#595438] hover:bg-[#474329]/10"
-                      }`}
-                    >
-                      {user.displayName}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-2 text-[11px] text-[#6E694C] leading-snug">
-                Local browser preview · switch users to verify private journal
-                isolation.
-              </p>
-            </div>
+            <Link
+              href="/login"
+              className="w-full flex items-center justify-center min-h-[42px] rounded-full bg-[#474329] px-4 text-xs font-semibold text-[#F0E5DB] hover:bg-[#3a3621] transition-colors"
+            >
+              Sign In
+            </Link>
           )}
         </div>
       </aside>
@@ -166,11 +136,6 @@ export function AppShell({
           >
             leta4u
           </Link>
-          {!isAuthenticated ? (
-            <span className="rounded-full bg-[#474329]/8 px-2 py-0.5 text-[10px] font-medium text-[#595438]">
-              Demo
-            </span>
-          ) : null}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -185,20 +150,12 @@ export function AppShell({
               <span>Sign Out</span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                const next = users.find((u) => u.id !== currentUser.id);
-                if (next) switchUser(next.id);
-              }}
-              aria-label={`Viewing as ${currentUser.displayName}. Tap to switch demo user.`}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#E6D9CC] border border-[#474329]/12 px-3 text-xs font-medium text-[#474329] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#474329]"
+            <Link
+              href="/login"
+              className="min-h-[44px] inline-flex items-center rounded-full bg-[#474329] px-4 text-xs font-semibold text-[#F0E5DB] hover:bg-[#3a3621] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#474329]"
             >
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#474329] text-[#F0E5DB] text-[10px]">
-                {currentUser.initials}
-              </span>
-              <span>{currentUser.displayName}</span>
-            </button>
+              Sign In
+            </Link>
           )}
         </div>
       </header>

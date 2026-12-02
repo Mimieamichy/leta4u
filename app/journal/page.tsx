@@ -5,12 +5,14 @@ import Link from "next/link";
 import { Plus, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { JournalCard } from "@/components/journal/JournalCard";
+import { JournalGridSkeleton } from "@/components/ui/Skeleton";
 import { useDemo } from "@/components/DemoProvider";
 import { Journal } from "@/lib/types";
 
 export default function MyJournalsPage() {
   const {
     currentUser,
+    isLoading,
     getOwnedJournals,
     getJournalMemoryCount,
     getJournalDays,
@@ -49,7 +51,9 @@ export default function MyJournalsPage() {
         </Link>
       }
     >
-      {ownedJournals.length === 0 ? (
+      {isLoading ? (
+        <JournalGridSkeleton />
+      ) : ownedJournals.length === 0 ? (
         <div className="rounded-2xl border border-[#474329]/15 bg-white p-8 text-center">
           <p className="font-serif text-2xl text-[#474329]">
             No journals here yet

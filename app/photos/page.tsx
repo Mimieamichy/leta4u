@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Images } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { PhotosSkeleton } from "@/components/ui/Skeleton";
 import { useDemo } from "@/components/DemoProvider";
 import { InfiniteCardSlider } from "@/components/photos/InfiniteCardSlider";
 import {
@@ -12,7 +13,7 @@ import {
 } from "@/components/photos/PhotoLightbox";
 
 export default function PhotosPage() {
-  const { currentUser, getAuthorizedPhotos, getAccessibleJournals } = useDemo();
+  const { currentUser, isLoading, getAuthorizedPhotos, getAccessibleJournals } = useDemo();
   const allPhotos = useMemo(() => getAuthorizedPhotos(), [getAuthorizedPhotos]);
   const accessibleJournals = useMemo(
     () => getAccessibleJournals(),
@@ -91,7 +92,9 @@ export default function PhotosPage() {
       title="Photographs"
       subtitle={`Memories ${currentUser.displayName} is authorised to view. Swipe, drag, or use arrow keys to browse.`}
     >
-      {allPhotos.length === 0 ? (
+      {isLoading ? (
+        <PhotosSkeleton />
+      ) : allPhotos.length === 0 ? (
         <div className="rounded-2xl border border-[#474329]/10 bg-white p-8 text-center">
           <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#474329]/8 text-[#474329]">
             <Images className="h-5 w-5" aria-hidden="true" />

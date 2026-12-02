@@ -79,19 +79,30 @@ export function AuthModal({ open, initialMode, onClose }: AuthModalProps) {
 
     setLoading(true);
     try {
-      const supabase = createSupabaseBrowserClient();
       if (isSignUp) {
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: { full_name: displayName.trim() },
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
-          },
+        const res = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            displayName: displayName.trim(),
+            email: email.trim(),
+            password,
+            next: "/journal",
+          }),
         });
-        if (signUpError) {
-          setError(signUpError.message);
-        } else if (data.session) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          hasSession?: boolean;
+          error?: string;
+        };
+        if (!res.ok) {
+          setError(
+            data.error ??
+              "Unable to complete sign up. Please check your details and try again."
+          );
+        } else if (data.hasSession) {
+          await createSupabaseBrowserClient().auth.getSession();
           onClose();
           router.refresh();
           router.push("/journal");
@@ -99,20 +110,27 @@ export function AuthModal({ open, initialMode, onClose }: AuthModalProps) {
           setNotice("Check your email to confirm your new leta4u account.");
         }
       } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+          }),
         });
-        if (signInError) {
-          setError(signInError.message);
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok) {
+          setError(data.error ?? "Invalid email or password.");
         } else {
+          await createSupabaseBrowserClient().auth.getSession();
           onClose();
           router.refresh();
           router.push("/journal");
         }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+    } catch {
+      setError("Authentication failed. Please try again.");
     } finally {
       setLoading(false);
     }

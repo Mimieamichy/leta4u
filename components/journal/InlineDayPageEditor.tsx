@@ -53,7 +53,13 @@ interface InlineDayPageEditorProps {
     body: string;
     photos: Array<{ id: string; url: string; mime: string; caption?: string }>;
     voice?: { id: string; url: string; mime: string; durationSec?: number };
-  }) => void;
+    voices: Array<{
+      id: string;
+      url: string;
+      mime: string;
+      durationSec?: number;
+    }>;
+  }) => Promise<boolean | void> | boolean | void;
   onCancel: () => void;
 }
 
@@ -336,9 +342,10 @@ export function InlineDayPageEditor({
     title.trim().length > 0 ||
     blocks.some((b) => b.kind !== "text" || b.text.trim().length > 0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving || !hasContent || processingPhoto) return;
+    setMediaError("");
     setSaving(true);
 
     const bodyParts: string[] = [];
@@ -348,9 +355,12 @@ export function InlineDayPageEditor({
       mime: string;
       caption?: string;
     }> = [];
-    let firstVoice:
-      | { id: string; url: string; mime: string; durationSec?: number }
-      | undefined;
+    const voices: Array<{
+      id: string;
+      url: string;
+      mime: string;
+      durationSec?: number;
+    }> = [];
 
     for (const block of blocks) {
       if (block.kind === "text") {
@@ -365,24 +375,32 @@ export function InlineDayPageEditor({
         });
       } else if (block.kind === "voice") {
         bodyParts.push(`[[voice:${block.attachmentId}]]`);
-        if (!firstVoice) {
-          firstVoice = {
-            id: block.attachmentId,
-            url: block.url,
-            mime: block.mime,
-            durationSec: block.durationSec,
-          };
-        }
+        voices.push({
+          id: block.attachmentId,
+          url: block.url,
+          mime: block.mime,
+          durationSec: block.durationSec,
+        });
       }
     }
 
-    onSave({
-      entryId,
-      title: title.trim(),
-      body: bodyParts.join("\n\n"),
-      photos,
-      voice: firstVoice,
-    });
+    try {
+      const result = await onSave({
+        entryId,
+        title: title.trim(),
+        body: bodyParts.join("\n\n"),
+        photos,
+        voice: voices[0],
+        voices,
+      });
+      if (result === false) {
+        setMediaError("Could not save changes. Please try again.");
+        setSaving(false);
+      }
+    } catch {
+      setMediaError("Could not save changes. Please try again.");
+      setSaving(false);
+    }
   };
 
   const previewBlock = blocks.find(
@@ -562,7 +580,7 @@ export function InlineDayPageEditor({
         id={photoInputId}
         type="file"
         multiple
-        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+        accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,.heif"
         onChange={(e) => void handlePhotoPick(e)}
         className="sr-only"
       />

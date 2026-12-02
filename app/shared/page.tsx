@@ -4,11 +4,13 @@ import React from "react";
 import { Users } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
 import { JournalCard } from "@/components/journal/JournalCard";
+import { JournalGridSkeleton } from "@/components/ui/Skeleton";
 import { useDemo } from "@/components/DemoProvider";
 
 export default function SharedWithMePage() {
   const {
     currentUser,
+    isLoading,
     getSharedWithMeJournals,
     getJournalMemoryCount,
     getJournalDays,
@@ -23,7 +25,9 @@ export default function SharedWithMePage() {
       title="Shared With Me"
       subtitle={`Journals another member has intentionally shared with ${currentUser.displayName}. Private journals are never included here.`}
     >
-      {sharedJournals.length === 0 ? (
+      {isLoading ? (
+        <JournalGridSkeleton />
+      ) : sharedJournals.length === 0 ? (
         <div className="rounded-2xl border border-[#474329]/10 bg-white p-8 text-center">
           <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#474329]/8 text-[#474329]">
             <Users className="h-5 w-5" aria-hidden="true" />

@@ -21,26 +21,29 @@ export async function uploadToJournalBucket(params: {
   blob: Blob;
   mime: string;
 }): Promise<{ path: string }> {
-  const supabase = createSupabaseBrowserClient();
-  const path = buildJournalObjectPath(
-    params.journalId,
-    params.userId,
-    params.fileId,
-    params.extension
+  const kind = params.mime.startsWith("audio/") ? "voice" : "photo";
+  const formData = new FormData();
+  formData.append("journalId", params.journalId);
+  formData.append("kind", kind);
+  formData.append(
+    "file",
+    new File([params.blob], `upload.${params.extension.replace(/^\./, "")}`, {
+      type: params.mime,
+    })
   );
 
-  const { error } = await supabase.storage
-    .from(JOURNAL_BUCKET)
-    .upload(path, params.blob, {
-      contentType: params.mime,
-      upsert: false,
-    });
+  const res = await fetch("/api/upload", {
+    method: "POST",
+    credentials: "same-origin",
+    body: formData,
+  });
 
-  if (error) {
-    throw new Error(`Upload failed: ${error.message}`);
+  const data = (await res.json()) as { path?: string; error?: string };
+  if (!res.ok || !data.path) {
+    throw new Error(data.error ?? "Upload failed.");
   }
 
-  return { path };
+  return { path: data.path };
 }
 
 export async function getSignedJournalMediaUrl(

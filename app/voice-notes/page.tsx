@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { Disc3 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { VoiceNotesSkeleton } from "@/components/ui/Skeleton";
 import { useDemo } from "@/components/DemoProvider";
 import {
   ClassicIpodPlayer,
@@ -18,7 +19,7 @@ function formatDuration(sec?: number): string {
 }
 
 export default function VoiceNotesPage() {
-  const { currentUser, getAuthorizedVoiceNotes } = useDemo();
+  const { currentUser, isLoading, getAuthorizedVoiceNotes } = useDemo();
   const voiceNotes = useMemo(
     () => getAuthorizedVoiceNotes(),
     [getAuthorizedVoiceNotes]
@@ -72,7 +73,9 @@ export default function VoiceNotesPage() {
       title="Voice Notes"
       subtitle={`Recordings ${currentUser.displayName} is authorised to hear. Select any recording to load it into the iPod player.`}
     >
-      {voiceNotes.length === 0 ? (
+      {isLoading ? (
+        <VoiceNotesSkeleton />
+      ) : voiceNotes.length === 0 ? (
         <div className="rounded-2xl border border-[#474329]/10 bg-white p-8 text-center">
           <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#474329]/8 text-[#474329]">
             <Disc3 className="h-5 w-5" aria-hidden="true" />

@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { DayPageSkeleton } from "@/components/ui/Skeleton";
 import { useDemo } from "@/components/DemoProvider";
 import {
   LightboxPhotoItem,
@@ -112,6 +113,7 @@ function DayDetailContent() {
   const {
     state,
     currentUser,
+    isLoading,
     getUserRole,
     canContribute,
     canManageEntry,
@@ -191,6 +193,14 @@ function DayDetailContent() {
     }
     return items;
   }, [dayEntries, journal, day, getUserById]);
+
+  if (isLoading) {
+    return (
+      <AppShell title="Loading day...">
+        <DayPageSkeleton />
+      </AppShell>
+    );
+  }
 
   if (!journal || !role || !day) {
     return (
@@ -351,8 +361,8 @@ function DayDetailContent() {
         <div className="mb-8">
           <InlineDayPageEditor
             dayLabel={dayLabel}
-            onSave={(payload) => {
-              const created = createUnifiedEntry({
+            onSave={async (payload) => {
+              const created = await createUnifiedEntry({
                 entryId: payload.entryId,
                 journalId: journal.id,
                 dayId: day.id,
@@ -360,11 +370,14 @@ function DayDetailContent() {
                 body: payload.body,
                 photos: payload.photos,
                 voice: payload.voice,
+                voices: payload.voices,
               });
               if (created) {
                 setComposerOpen(false);
                 announce("Page saved to this day.");
+                return true;
               }
+              return false;
             }}
             onCancel={() => setComposerOpen(false)}
           />
@@ -405,18 +418,21 @@ function DayDetailContent() {
                   initialEntryId={entry.id}
                   initialTitle={entry.title}
                   initialBlocks={entryToInlineBlocks(entry)}
-                  onSave={(payload) => {
+                  onSave={async (payload) => {
                     if (
-                      updateUnifiedEntry(entry.id, {
+                      await updateUnifiedEntry(entry.id, {
                         title: payload.title,
                         body: payload.body,
                         photos: payload.photos,
                         voice: payload.voice,
+                        voices: payload.voices,
                       })
                     ) {
                       setEditingEntryId(null);
                       announce("Memory updated.");
+                      return true;
                     }
+                    return false;
                   }}
                   onCancel={() => setEditingEntryId(null)}
                 />

@@ -6,14 +6,17 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock } from "lucide-react";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { sanitizeRelativeRedirect } from "@/lib/url-safety";
 
 const PASSWORD_REGEX = /^.{8,}$/;
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") ?? "/journal";
-  const safeNext = nextPath.startsWith("/") ? nextPath : "/journal";
+  const safeNext = sanitizeRelativeRedirect(
+    searchParams.get("next"),
+    "/journal"
+  );
   const configured = isSupabaseConfigured();
 
   const [isSignUp, setIsSignUp] = useState(
@@ -58,38 +61,56 @@ function LoginContent() {
 
     setLoading(true);
     try {
-      const supabase = createSupabaseBrowserClient();
       if (isSignUp) {
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: { full_name: displayName.trim() },
-            emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`,
-          },
+        const res = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            displayName: displayName.trim(),
+            email: email.trim(),
+            password,
+            next: safeNext,
+          }),
         });
-        if (signUpError) {
-          setError(signUpError.message);
-        } else if (data.session) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          hasSession?: boolean;
+          error?: string;
+        };
+        if (!res.ok) {
+          setError(
+            data.error ??
+              "Unable to complete sign up. Please check your details and try again."
+          );
+        } else if (data.hasSession) {
+          await createSupabaseBrowserClient().auth.getSession();
           router.refresh();
           router.push(safeNext);
         } else {
           setNotice("Check your email to confirm your new leta4u account.");
         }
       } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+          }),
         });
-        if (signInError) {
-          setError(signInError.message);
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok) {
+          setError(data.error ?? "Invalid email or password.");
         } else {
+          await createSupabaseBrowserClient().auth.getSession();
           router.refresh();
           router.push(safeNext);
         }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+    } catch {
+      setError("Authentication failed. Please try again.");
     } finally {
       setLoading(false);
     }

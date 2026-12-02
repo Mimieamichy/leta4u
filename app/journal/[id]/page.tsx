@@ -12,12 +12,15 @@ import {
   FileText,
   Images,
   Lock,
+  Pencil,
   Plus,
   Search,
   Share2,
   Users,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/shell/AppShell";
+import { JournalTimelineSkeleton } from "@/components/ui/Skeleton";
 import { useDemo } from "@/components/DemoProvider";
 
 function JournalTimelineContent() {
@@ -26,16 +29,22 @@ function JournalTimelineContent() {
   const journalId = params?.id ?? "";
   const {
     state,
+    isLoading,
     getUserRole,
     canContribute,
     getJournalDays,
     getJournalMembers,
     getUserById,
     createDay,
+    updateJournal,
   } = useDemo();
 
   const [query, setQuery] = useState("");
   const [dateFilter, setDateFilter] = useState("");
+  const [editJournalOpen, setEditJournalOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [savingJournal, setSavingJournal] = useState(false);
 
   const journal = state.journals.find((j) => j.id === journalId);
   const role = getUserRole(journalId);
@@ -63,6 +72,14 @@ function JournalTimelineContent() {
       );
     });
   }, [days, dateFilter, query, state.entries]);
+
+  if (isLoading) {
+    return (
+      <AppShell title="Loading journal...">
+        <JournalTimelineSkeleton />
+      </AppShell>
+    );
+  }
 
   if (!journal || !role) {
     return (
@@ -99,8 +116,8 @@ function JournalTimelineContent() {
   const nextDayNumber =
     days.reduce((max, d) => Math.max(max, d.dayNumber), 0) + 1;
 
-  const handleCreateNewDay = () => {
-    const created = createDay({
+  const handleCreateNewDay = async () => {
+    const created = await createDay({
       journalId: journal.id,
       date: new Date().toISOString().slice(0, 10),
       title: `Day ${String(nextDayNumber).padStart(2, "0")}`,
@@ -111,12 +128,43 @@ function JournalTimelineContent() {
     }
   };
 
+  const openEditJournal = () => {
+    setEditTitle(journal.title);
+    setEditDescription(journal.description);
+    setEditJournalOpen(true);
+  };
+
+  const handleSaveJournal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTitle.trim() || savingJournal) return;
+    setSavingJournal(true);
+    const ok = await updateJournal(journal.id, {
+      title: editTitle,
+      description: editDescription,
+    });
+    setSavingJournal(false);
+    if (ok) {
+      setEditJournalOpen(false);
+    }
+  };
+
   return (
     <AppShell
       title={journal.title}
       subtitle={`${journal.description} · Owned by ${owner.displayName}`}
       action={
         <div className="flex flex-wrap items-center gap-2">
+          {role === "owner" ? (
+            <button
+              type="button"
+              onClick={openEditJournal}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#474329]/20 bg-white px-4 text-sm font-medium text-[#474329] hover:bg-[#E6D9CC] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#474329]"
+            >
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+              <span>Edit</span>
+            </button>
+          ) : null}
+
           <Link
             href={`/journal/${journal.id}/share`}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#FC75B4] bg-[#FC75B4]/20 px-4 text-sm font-semibold text-[#474329] hover:bg-[#FC75B4]/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#474329]"
@@ -336,6 +384,91 @@ function JournalTimelineContent() {
           })}
         </div>
       )}
+
+      {editJournalOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-journal-title"
+          onClick={() => setEditJournalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2E2B1A]/70 backdrop-blur-sm"
+        >
+          <form
+            onSubmit={handleSaveJournal}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-[#474329]/15 bg-[#F0E5DB] text-[#474329] p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2
+                id="edit-journal-title"
+                className="font-serif text-2xl text-[#474329]"
+              >
+                Edit Journal
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditJournalOpen(false)}
+                aria-label="Close edit journal dialog"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[#6E694C] hover:bg-[#474329]/8 hover:text-[#474329]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-journal-name"
+                className="block text-xs font-medium text-[#595438]"
+              >
+                Title
+              </label>
+              <input
+                id="edit-journal-name"
+                type="text"
+                required
+                maxLength={100}
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-[#474329]/20 bg-white px-3.5 text-sm text-[#474329] focus:border-[#474329] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-journal-desc"
+                className="block text-xs font-medium text-[#595438]"
+              >
+                Description
+              </label>
+              <textarea
+                id="edit-journal-desc"
+                rows={3}
+                maxLength={300}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-[#474329]/20 bg-white p-3.5 text-sm text-[#474329] focus:border-[#474329] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditJournalOpen(false)}
+                className="min-h-[44px] rounded-full border border-[#474329]/20 bg-white px-5 text-sm font-medium text-[#474329] hover:bg-[#E6D9CC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!editTitle.trim() || savingJournal}
+                className="min-h-[44px] rounded-full bg-[#FC75B4] px-5 text-sm font-semibold text-[#2E2B1A] hover:bg-[#f55fa5] disabled:opacity-50"
+              >
+                {savingJournal ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </AppShell>
   );
 }

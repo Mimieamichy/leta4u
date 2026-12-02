@@ -9,7 +9,6 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { DEMO_USERS, createInitialDemoState } from "@/lib/demo-data";
 import { useAuth } from "@/components/AuthProvider";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
@@ -25,7 +24,15 @@ import {
   JournalRole,
 } from "@/lib/types";
 
-const STORAGE_KEY = "stillmind_demo_state_v2";
+const STORAGE_KEY = "leta4u_local_state_v1";
+
+const GUEST_USER: DemoUser = {
+  id: "",
+  displayName: "Guest",
+  email: "",
+  initials: "G",
+  roleLabel: "Guest",
+};
 
 export interface AuthorizedMediaItem {
   attachment: Attachment;
@@ -105,6 +112,12 @@ export interface CreateUnifiedEntryInput {
     mime: string;
     durationSec?: number;
   };
+  voices?: Array<{
+    id: string;
+    url: string;
+    mime: string;
+    durationSec?: number;
+  }>;
 }
 
 interface DemoContextValue {
@@ -112,6 +125,7 @@ interface DemoContextValue {
   currentUser: DemoUser;
   users: DemoUser[];
   isHydrated: boolean;
+  isLoading: boolean;
   switchUser: (userId: string) => void;
   resetDemoData: () => void;
   getUserById: (userId: string) => DemoUser;
@@ -127,7 +141,11 @@ interface DemoContextValue {
   getAuthorizedPhotos: () => AuthorizedMediaItem[];
   getAuthorizedVoiceNotes: () => AuthorizedMediaItem[];
   createJournal: (input: CreateJournalInput) => Journal;
-  createDay: (input: CreateDayInput) => JournalDay | null;
+  updateJournal: (
+    journalId: string,
+    updates: { title: string; description: string }
+  ) => Promise<boolean>;
+  createDay: (input: CreateDayInput) => Promise<JournalDay | null>;
   inviteToJournal: (
     journalId: string,
     email: string,
@@ -148,11 +166,14 @@ interface DemoContextValue {
   createNote: (input: CreateNoteInput) => JournalEntry | null;
   createPhotoEntry: (input: CreatePhotoEntryInput) => JournalEntry | null;
   createVoiceEntry: (input: CreateVoiceEntryInput) => JournalEntry | null;
-  createUnifiedEntry: (input: CreateUnifiedEntryInput) => JournalEntry | null;
+  createUnifiedEntry: (
+    input: CreateUnifiedEntryInput
+  ) => Promise<JournalEntry | null>;
   updateUnifiedEntry: (
     entryId: string,
     input: Omit<CreateUnifiedEntryInput, "entryId" | "journalId" | "dayId">
-  ) => boolean;
+  ) => Promise<boolean>;
+  refreshData: () => Promise<void>;
   updateNote: (
     entryId: string,
     updates: { title: string; body: string }
@@ -166,7 +187,16 @@ interface DemoContextValue {
 
 const DemoContext = createContext<DemoContextValue | null>(null);
 
-const SERVER_SNAPSHOT: DemoState = createInitialDemoState();
+const EMPTY_LOCAL_STATE: DemoState = {
+  currentUserId: "",
+  journals: [],
+  members: [],
+  invitations: [],
+  days: [],
+  entries: [],
+};
+
+const SERVER_SNAPSHOT: DemoState = EMPTY_LOCAL_STATE;
 let cachedState: DemoState | null = null;
 const listeners = new Set<() => void>();
 
@@ -180,7 +210,7 @@ function readClientSnapshot(): DemoState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as DemoState;
-      if (parsed && Array.isArray(parsed.journals) && parsed.currentUserId) {
+      if (parsed && Array.isArray(parsed.journals)) {
         cachedState = parsed;
         return cachedState;
       }
@@ -188,7 +218,7 @@ function readClientSnapshot(): DemoState {
   } catch {
     // Ignore malformed local storage
   }
-  cachedState = createInitialDemoState();
+  cachedState = EMPTY_LOCAL_STATE;
   return cachedState;
 }
 
@@ -239,7 +269,7 @@ const EMPTY_SUPABASE_STATE: DemoState = {
 };
 
 export function DemoProvider({ children }: { children: React.ReactNode }) {
-  const { user: authUser, isSupabaseAuth } = useAuth();
+  const { user: authUser, loading: authLoading, isSupabaseAuth } = useAuth();
   const useRemote = isSupabaseAuth && Boolean(authUser);
 
   const localState = useSyncExternalStore(
@@ -250,144 +280,170 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
 
   const [remoteState, setRemoteState] = useState<DemoState>(EMPTY_SUPABASE_STATE);
   const [remoteProfiles, setRemoteProfiles] = useState<Record<string, DemoUser>>({});
+  const [loadedRemoteUserId, setLoadedRemoteUserId] = useState<string | null>(null);
+  const lastRemoteFetchRef = React.useRef<number>(0);
+
+  const refreshData = useCallback(async () => {
+    if (!useRemote || !authUser) return;
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const [
+        journalsRes,
+        membersRes,
+        invitationsRes,
+        daysRes,
+        entriesRes,
+        attachmentsRes,
+        profilesRes,
+      ] = await Promise.all([
+        supabase.from("journals").select("*").order("updated_at", { ascending: false }),
+        supabase.from("journal_members").select("*"),
+        supabase.from("journal_invitations").select("*").is("accepted_at", null),
+        supabase.from("journal_days").select("*").order("day_number", { ascending: true }),
+        supabase.from("entries").select("*").order("created_at", { ascending: true }),
+        supabase.from("attachments").select("*"),
+        supabase.from("profiles").select("*"),
+      ]);
+
+      const queryError =
+        journalsRes.error ||
+        membersRes.error ||
+        invitationsRes.error ||
+        daysRes.error ||
+        entriesRes.error ||
+        attachmentsRes.error ||
+        profilesRes.error;
+      if (queryError) {
+        console.error("Failed to fetch journal data:", queryError.message);
+        return;
+      }
+
+      const profileMap: Record<string, DemoUser> = {};
+      for (const p of profilesRes.data ?? []) {
+        const name = (p.display_name as string) || "Member";
+        profileMap[p.id as string] = {
+          id: p.id as string,
+          displayName: name,
+          email: p.id === authUser.id ? (authUser.email ?? "") : "",
+          initials: name.charAt(0).toUpperCase() || "M",
+          roleLabel: p.id === authUser.id ? "You" : "Member",
+        };
+      }
+      if (!profileMap[authUser.id]) {
+        const myName =
+          (authUser.user_metadata?.full_name as string) ||
+          authUser.email?.split("@")[0] ||
+          "You";
+        profileMap[authUser.id] = {
+          id: authUser.id,
+          displayName: myName,
+          email: authUser.email ?? "",
+          initials: myName.charAt(0).toUpperCase() || "Y",
+          roleLabel: "You",
+        };
+      }
+      setRemoteProfiles(profileMap);
+
+      const attsByEntry = new Map<string, Attachment[]>();
+      for (const a of attachmentsRes.data ?? []) {
+        const list = attsByEntry.get(a.entry_id as string) ?? [];
+        list.push({
+          id: a.id as string,
+          entryId: a.entry_id as string,
+          kind: a.kind as "photo" | "voice",
+          url: a.path as string,
+          mime: a.mime as string,
+          caption: (a.caption as string | null) ?? undefined,
+          durationSec: (a.duration_sec as number | null) ?? undefined,
+          createdAt: a.created_at as string,
+        });
+        attsByEntry.set(a.entry_id as string, list);
+      }
+
+      setRemoteState({
+        currentUserId: authUser.id,
+        journals: (journalsRes.data ?? []).map((j) => ({
+          id: j.id as string,
+          ownerId: j.owner_id as string,
+          title: j.title as string,
+          description: (j.description as string) ?? "",
+          coverGradient:
+            (j.cover_image as string) ||
+            "linear-gradient(145deg, #474329 0%, #5c5738 55%, #FC75B4 100%)",
+          privacy: j.privacy as JournalPrivacy,
+          createdAt: j.created_at as string,
+          updatedAt: j.updated_at as string,
+        })),
+        members: (membersRes.data ?? []).map((m) => {
+          const prof = profileMap[m.user_id as string];
+          return {
+            id: m.id as string,
+            journalId: m.journal_id as string,
+            userId: m.user_id as string,
+            displayName: prof?.displayName ?? "Member",
+            email: prof?.email ?? "",
+            role: m.role as JournalRole,
+            joinedAt: m.joined_at as string,
+          };
+        }),
+        invitations: (invitationsRes.data ?? []).map((inv) => ({
+          id: inv.id as string,
+          journalId: inv.journal_id as string,
+          email: inv.email as string,
+          invitedBy: inv.invited_by as string,
+          role: inv.role as Exclude<JournalRole, "owner">,
+          status: inv.accepted_at ? "accepted" : "pending",
+          createdAt: inv.created_at as string,
+          expiresAt: inv.expires_at as string,
+        })),
+        days: (daysRes.data ?? []).map((d) => ({
+          id: d.id as string,
+          journalId: d.journal_id as string,
+          date: d.date as string,
+          dayNumber: d.day_number as number,
+          title: (d.title as string) ?? "",
+          summary: (d.summary as string) ?? "",
+          createdAt: d.created_at as string,
+        })),
+        entries: (entriesRes.data ?? []).map((e) => ({
+          id: e.id as string,
+          journalId: e.journal_id as string,
+          dayId: e.day_id as string,
+          authorId: e.author_id as string,
+          type: e.type as JournalEntry["type"],
+          title: (e.title as string) ?? "",
+          body: (e.body as string) ?? "",
+          attachments: attsByEntry.get(e.id as string) ?? [],
+          createdAt: e.created_at as string,
+          updatedAt: e.updated_at as string,
+        })),
+      });
+      lastRemoteFetchRef.current = Date.now();
+    } catch (err) {
+      console.error(
+        "Failed to load journal data:",
+        err instanceof Error ? err.message : "unknown"
+      );
+    } finally {
+      setLoadedRemoteUserId(authUser.id);
+    }
+  }, [useRemote, authUser]);
 
   useEffect(() => {
     if (!useRemote || !authUser) return;
-    let cancelled = false;
+    void refreshData();
+  }, [useRemote, authUser?.id, refreshData]);
 
-    const loadFromSupabase = async () => {
-      try {
-        const supabase = createSupabaseBrowserClient();
-        const [
-          journalsRes,
-          membersRes,
-          invitationsRes,
-          daysRes,
-          entriesRes,
-          attachmentsRes,
-          profilesRes,
-        ] = await Promise.all([
-          supabase.from("journals").select("*").order("updated_at", { ascending: false }),
-          supabase.from("journal_members").select("*"),
-          supabase.from("journal_invitations").select("*").is("accepted_at", null),
-          supabase.from("journal_days").select("*").order("day_number", { ascending: true }),
-          supabase.from("entries").select("*").order("created_at", { ascending: true }),
-          supabase.from("attachments").select("*"),
-          supabase.from("profiles").select("*"),
-        ]);
-
-        if (cancelled) return;
-
-        const profileMap: Record<string, DemoUser> = {};
-        for (const p of profilesRes.data ?? []) {
-          const name = (p.display_name as string) || "Member";
-          profileMap[p.id as string] = {
-            id: p.id as string,
-            displayName: name,
-            email: p.id === authUser.id ? (authUser.email ?? "") : "",
-            initials: name.charAt(0).toUpperCase() || "M",
-            roleLabel: p.id === authUser.id ? "You" : "Member",
-          };
-        }
-        if (!profileMap[authUser.id]) {
-          const myName =
-            (authUser.user_metadata?.full_name as string) ||
-            authUser.email?.split("@")[0] ||
-            "You";
-          profileMap[authUser.id] = {
-            id: authUser.id,
-            displayName: myName,
-            email: authUser.email ?? "",
-            initials: myName.charAt(0).toUpperCase() || "Y",
-            roleLabel: "You",
-          };
-        }
-        setRemoteProfiles(profileMap);
-
-        const attsByEntry = new Map<string, Attachment[]>();
-        for (const a of attachmentsRes.data ?? []) {
-          const list = attsByEntry.get(a.entry_id as string) ?? [];
-          list.push({
-            id: a.id as string,
-            entryId: a.entry_id as string,
-            kind: a.kind as "photo" | "voice",
-            url: a.path as string,
-            mime: a.mime as string,
-            caption: (a.caption as string | null) ?? undefined,
-            durationSec: (a.duration_sec as number | null) ?? undefined,
-            createdAt: a.created_at as string,
-          });
-          attsByEntry.set(a.entry_id as string, list);
-        }
-
-        setRemoteState({
-          currentUserId: authUser.id,
-          journals: (journalsRes.data ?? []).map((j) => ({
-            id: j.id as string,
-            ownerId: j.owner_id as string,
-            title: j.title as string,
-            description: (j.description as string) ?? "",
-            coverGradient:
-              (j.cover_image as string) ||
-              "linear-gradient(145deg, #474329 0%, #5c5738 55%, #FC75B4 100%)",
-            privacy: j.privacy as JournalPrivacy,
-            createdAt: j.created_at as string,
-            updatedAt: j.updated_at as string,
-          })),
-          members: (membersRes.data ?? []).map((m) => {
-            const prof = profileMap[m.user_id as string];
-            return {
-              id: m.id as string,
-              journalId: m.journal_id as string,
-              userId: m.user_id as string,
-              displayName: prof?.displayName ?? "Member",
-              email: prof?.email ?? "",
-              role: m.role as JournalRole,
-              joinedAt: m.joined_at as string,
-            };
-          }),
-          invitations: (invitationsRes.data ?? []).map((inv) => ({
-            id: inv.id as string,
-            journalId: inv.journal_id as string,
-            email: inv.email as string,
-            invitedBy: inv.invited_by as string,
-            role: inv.role as Exclude<JournalRole, "owner">,
-            status: inv.accepted_at ? "accepted" : "pending",
-            createdAt: inv.created_at as string,
-            expiresAt: inv.expires_at as string,
-          })),
-          days: (daysRes.data ?? []).map((d) => ({
-            id: d.id as string,
-            journalId: d.journal_id as string,
-            date: d.date as string,
-            dayNumber: d.day_number as number,
-            title: (d.title as string) ?? "",
-            summary: (d.summary as string) ?? "",
-            createdAt: d.created_at as string,
-          })),
-          entries: (entriesRes.data ?? []).map((e) => ({
-            id: e.id as string,
-            journalId: e.journal_id as string,
-            dayId: e.day_id as string,
-            authorId: e.author_id as string,
-            type: e.type as JournalEntry["type"],
-            title: (e.title as string) ?? "",
-            body: (e.body as string) ?? "",
-            attachments: attsByEntry.get(e.id as string) ?? [],
-            createdAt: e.created_at as string,
-            updatedAt: e.updated_at as string,
-          })),
-        });
-      } catch {
-        // Keep empty state on error
+  useEffect(() => {
+    if (!useRemote || !authUser) return;
+    const onFocus = () => {
+      if (Date.now() - lastRemoteFetchRef.current > 10_000) {
+        void refreshData();
       }
     };
-
-    void loadFromSupabase();
-    return () => {
-      cancelled = true;
-    };
-  }, [useRemote, authUser]);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [useRemote, authUser, refreshData]);
 
   const state = useRemote ? remoteState : localState;
 
@@ -397,15 +453,19 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     () => false
   );
 
+  const isLoading =
+    authLoading ||
+    !isHydrated ||
+    (useRemote && loadedRemoteUserId !== authUser?.id);
+
   const switchUser = useCallback((userId: string) => {
     writeClientState((prev) => ({ ...prev, currentUserId: userId }));
   }, []);
 
   const resetDemoData = useCallback(() => {
-    const fresh = createInitialDemoState();
-    cachedState = fresh;
+    cachedState = EMPTY_LOCAL_STATE;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+      window.localStorage.removeItem(STORAGE_KEY);
     } catch {
       // Ignore
     }
@@ -496,8 +556,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       }
 
       const current = readClientSnapshot();
-      const owner =
-        DEMO_USERS.find((u) => u.id === current.currentUserId) ?? DEMO_USERS[0];
+      const owner = current.currentUserId
+        ? { ...GUEST_USER, id: current.currentUserId }
+        : GUEST_USER;
 
       const newJournal: Journal = {
         id: journalId,
@@ -542,8 +603,61 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     [useRemote, authUser]
   );
 
+  const updateJournal = useCallback(
+    async (
+      journalId: string,
+      updates: { title: string; description: string }
+    ): Promise<boolean> => {
+      const title = updates.title.trim();
+      const description = updates.description.trim();
+      if (!title) return false;
+      const now = new Date().toISOString();
+
+      if (useRemote && authUser) {
+        const target = remoteState.journals.find((j) => j.id === journalId);
+        if (!target || target.ownerId !== authUser.id) return false;
+
+        const supabase = createSupabaseBrowserClient();
+        const { error } = await supabase
+          .from("journals")
+          .update({ title, description, updated_at: now })
+          .eq("id", journalId);
+
+        if (error) {
+          console.error("Failed to update journal:", error.message);
+          return false;
+        }
+
+        setRemoteState((prev) => ({
+          ...prev,
+          journals: prev.journals.map((j) =>
+            j.id === journalId
+              ? { ...j, title, description, updatedAt: now }
+              : j
+          ),
+        }));
+        return true;
+      }
+
+      const current = readClientSnapshot();
+      const target = current.journals.find((j) => j.id === journalId);
+      if (!target || target.ownerId !== current.currentUserId) return false;
+
+      writeClientState((prev) => ({
+        ...prev,
+        journals: prev.journals.map((j) =>
+          j.id === journalId
+            ? { ...j, title, description, updatedAt: now }
+            : j
+        ),
+      }));
+      return true;
+    },
+    [useRemote, authUser, remoteState.journals]
+  );
+
   const createDay = useCallback(
-    (input: CreateDayInput): JournalDay | null => {
+    async (input: CreateDayInput): Promise<JournalDay | null> => {
       if (useRemote && authUser) {
         const journal = remoteState.journals.find(
           (j) => j.id === input.journalId
@@ -570,16 +684,8 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           createdAt: now,
         };
 
-        setRemoteState((prev) => ({
-          ...prev,
-          days: [...prev.days, newDay],
-          journals: prev.journals.map((j) =>
-            j.id === input.journalId ? { ...j, updatedAt: now } : j
-          ),
-        }));
-
         const supabase = createSupabaseBrowserClient();
-        void supabase.from("journal_days").insert({
+        const { error } = await supabase.from("journal_days").insert({
           id: dayId,
           journal_id: input.journalId,
           date: newDay.date,
@@ -587,6 +693,19 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           title: newDay.title,
           summary: newDay.summary,
         });
+
+        if (error) {
+          console.error("Failed to create day:", error.message);
+          return null;
+        }
+
+        setRemoteState((prev) => ({
+          ...prev,
+          days: [...prev.days, newDay],
+          journals: prev.journals.map((j) =>
+            j.id === input.journalId ? { ...j, updatedAt: now } : j
+          ),
+        }));
 
         return newDay;
       }
@@ -702,18 +821,13 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     const inv = current.invitations.find((i) => i.id === invitationId);
     if (!inv || inv.status !== "pending") return;
 
-    const matchedDemoUser = DEMO_USERS.find(
-      (u) => u.email.toLowerCase() === inv.email.toLowerCase()
-    );
     const now = new Date().toISOString();
 
     const newMember: JournalMember = {
       id: makeId("mem"),
       journalId: inv.journalId,
-      userId: matchedDemoUser ? matchedDemoUser.id : makeId("guest"),
-      displayName: matchedDemoUser
-        ? matchedDemoUser.displayName
-        : inv.email.split("@")[0] || "Invited Friend",
+      userId: makeId("guest"),
+      displayName: inv.email.split("@")[0] || "Invited Friend",
       email: inv.email,
       role: inv.role,
       joinedAt: now,
@@ -862,13 +976,19 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateUnifiedEntry = useCallback(
-    (
+    async (
       entryId: string,
       input: Omit<CreateUnifiedEntryInput, "entryId" | "journalId" | "dayId">
-    ): boolean => {
+    ): Promise<boolean> => {
+      const voiceList =
+        input.voices && input.voices.length > 0
+          ? input.voices
+          : input.voice
+            ? [input.voice]
+            : [];
       const hasText = Boolean(input.title?.trim() || input.body?.trim());
       const hasPhotos = input.photos.length > 0;
-      const hasVoice = Boolean(input.voice?.url);
+      const hasVoice = voiceList.length > 0;
       if (!hasText && !hasPhotos && !hasVoice) return false;
 
       const now = new Date().toISOString();
@@ -888,24 +1008,70 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           caption: p.caption?.trim() || undefined,
           createdAt: now,
         })),
-        ...(input.voice
-          ? [
-              {
-                id: input.voice.id,
-                entryId,
-                kind: "voice" as const,
-                url: input.voice.url,
-                mime: input.voice.mime,
-                durationSec: input.voice.durationSec,
-                createdAt: now,
-              },
-            ]
-          : []),
+        ...voiceList.map((v) => ({
+          id: v.id,
+          entryId,
+          kind: "voice" as const,
+          url: v.url,
+          mime: v.mime,
+          durationSec: v.durationSec,
+          createdAt: now,
+        })),
       ];
 
       if (useRemote && authUser) {
         const targetRemote = remoteState.entries.find((e) => e.id === entryId);
-        if (!targetRemote || targetRemote.authorId !== authUser.id) return false;
+        if (!targetRemote) return false;
+        const journal = remoteState.journals.find(
+          (j) => j.id === targetRemote.journalId
+        );
+        const isOwner = journal?.ownerId === authUser.id;
+        if (targetRemote.authorId !== authUser.id && !isOwner) return false;
+
+        const supabase = createSupabaseBrowserClient();
+        const { error: entryError } = await supabase
+          .from("entries")
+          .update({
+            type: primaryType,
+            title: (input.title ?? "").trim(),
+            body: (input.body ?? "").replace(/\r\n/g, "\n"),
+            updated_at: now,
+          })
+          .eq("id", entryId);
+
+        if (entryError) {
+          console.error("Failed to update entry:", entryError.message);
+          return false;
+        }
+
+        const { error: delError } = await supabase
+          .from("attachments")
+          .delete()
+          .eq("entry_id", entryId);
+        if (delError) {
+          console.error("Failed to clear old attachments:", delError.message);
+          return false;
+        }
+
+        if (attachments.length > 0) {
+          const { error: insError } = await supabase
+            .from("attachments")
+            .insert(
+              attachments.map((att) => ({
+                id: att.id,
+                entry_id: entryId,
+                kind: att.kind,
+                path: att.url,
+                mime: att.mime,
+                caption: att.caption ?? null,
+                duration_sec: att.durationSec ?? null,
+              }))
+            );
+          if (insError) {
+            console.error("Failed to save attachments:", insError.message);
+            return false;
+          }
+        }
 
         setRemoteState((prev) => ({
           ...prev,
@@ -925,34 +1091,6 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             j.id === targetRemote.journalId ? { ...j, updatedAt: now } : j
           ),
         }));
-
-        const supabase = createSupabaseBrowserClient();
-        void supabase
-          .from("entries")
-          .update({
-            type: primaryType,
-            title: (input.title ?? "").trim(),
-            body: (input.body ?? "").replace(/\r\n/g, "\n"),
-            updated_at: now,
-          })
-          .eq("id", entryId)
-          .then(async ({ error }) => {
-            if (error) return;
-            await supabase.from("attachments").delete().eq("entry_id", entryId);
-            if (attachments.length > 0) {
-              await supabase.from("attachments").insert(
-                attachments.map((att) => ({
-                  id: att.id,
-                  entry_id: entryId,
-                  kind: att.kind,
-                  path: att.url,
-                  mime: att.mime,
-                  caption: att.caption ?? null,
-                  duration_sec: att.durationSec ?? null,
-                }))
-              );
-            }
-          });
         return true;
       }
 
@@ -1210,7 +1348,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createUnifiedEntry = useCallback(
-    (input: CreateUnifiedEntryInput): JournalEntry | null => {
+    async (input: CreateUnifiedEntryInput): Promise<JournalEntry | null> => {
       const source = useRemote && authUser ? remoteState : readClientSnapshot();
       const activeUserId =
         useRemote && authUser ? authUser.id : source.currentUserId;
@@ -1221,9 +1359,15 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       );
       if (!journal || !day) return null;
 
+      const voiceList =
+        input.voices && input.voices.length > 0
+          ? input.voices
+          : input.voice
+            ? [input.voice]
+            : [];
       const hasText = Boolean(input.title?.trim() || input.body?.trim());
       const hasPhotos = input.photos.length > 0;
-      const hasVoice = Boolean(input.voice?.url);
+      const hasVoice = voiceList.length > 0;
       if (!hasText && !hasPhotos && !hasVoice) return null;
 
       const isOwner = journal.ownerId === activeUserId;
@@ -1255,19 +1399,15 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           caption: p.caption?.trim() || undefined,
           createdAt: now,
         })),
-        ...(input.voice
-          ? [
-              {
-                id: input.voice.id,
-                entryId: input.entryId,
-                kind: "voice" as const,
-                url: input.voice.url,
-                mime: input.voice.mime,
-                durationSec: input.voice.durationSec,
-                createdAt: now,
-              },
-            ]
-          : []),
+        ...voiceList.map((v) => ({
+          id: v.id,
+          entryId: input.entryId,
+          kind: "voice" as const,
+          url: v.url,
+          mime: v.mime,
+          durationSec: v.durationSec,
+          createdAt: now,
+        })),
       ];
 
       const newEntry: JournalEntry = {
@@ -1284,29 +1424,26 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       };
 
       if (useRemote && authUser) {
-        setRemoteState((prev) => ({
-          ...prev,
-          entries: [...prev.entries, newEntry],
-          journals: prev.journals.map((j) =>
-            j.id === input.journalId ? { ...j, updatedAt: now } : j
-          ),
-        }));
-
         const supabase = createSupabaseBrowserClient();
-        void supabase
-          .from("entries")
-          .insert({
-            id: newEntry.id,
-            journal_id: newEntry.journalId,
-            day_id: newEntry.dayId,
-            author_id: authUser.id,
-            type: newEntry.type,
-            title: newEntry.title,
-            body: newEntry.body,
-          })
-          .then(async ({ error }) => {
-            if (error || attachments.length === 0) return;
-            await supabase.from("attachments").insert(
+        const { error: entryError } = await supabase.from("entries").insert({
+          id: newEntry.id,
+          journal_id: newEntry.journalId,
+          day_id: newEntry.dayId,
+          author_id: authUser.id,
+          type: newEntry.type,
+          title: newEntry.title,
+          body: newEntry.body,
+        });
+
+        if (entryError) {
+          console.error("Failed to create entry:", entryError.message);
+          return null;
+        }
+
+        if (attachments.length > 0) {
+          const { error: attError } = await supabase
+            .from("attachments")
+            .insert(
               attachments.map((att) => ({
                 id: att.id,
                 entry_id: newEntry.id,
@@ -1317,7 +1454,19 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
                 duration_sec: att.durationSec ?? null,
               }))
             );
-          });
+          if (attError) {
+            console.error("Failed to save attachments:", attError.message);
+            return null;
+          }
+        }
+
+        setRemoteState((prev) => ({
+          ...prev,
+          entries: [...prev.entries, newEntry],
+          journals: prev.journals.map((j) =>
+            j.id === input.journalId ? { ...j, updatedAt: now } : j
+          ),
+        }));
 
         return newEntry;
       }
@@ -1398,11 +1547,10 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             initials: (authUser.email?.[0] ?? "Y").toUpperCase(),
             roleLabel: "You",
           }
-        : DEMO_USERS.find((u) => u.id === state.currentUserId) ?? DEMO_USERS[0];
+        : GUEST_USER;
 
     const getUserById = (userId: string): DemoUser =>
-      (useRemote ? remoteProfiles[userId] : undefined) ??
-      DEMO_USERS.find((u) => u.id === userId) ?? {
+      (useRemote ? remoteProfiles[userId] : undefined) ?? {
         id: userId,
         displayName: "Member",
         email: "",
@@ -1489,8 +1637,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     return {
       state,
       currentUser,
-      users: DEMO_USERS,
+      users: [],
       isHydrated,
+      isLoading,
       switchUser,
       resetDemoData,
       getUserById,
@@ -1506,6 +1655,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       getAuthorizedPhotos: () => collectAuthorizedMedia("photo"),
       getAuthorizedVoiceNotes: () => collectAuthorizedMedia("voice"),
       createJournal,
+      updateJournal,
       createDay,
       inviteToJournal,
       acceptDemoInvitation,
@@ -1529,13 +1679,16 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       deleteEntry,
       deleteJournal,
       updateDisplayName,
+      refreshData,
     };
   }, [
     state,
     isHydrated,
+    isLoading,
     switchUser,
     resetDemoData,
     createJournal,
+    updateJournal,
     createDay,
     inviteToJournal,
     acceptDemoInvitation,
@@ -1552,6 +1705,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     deleteEntry,
     deleteJournal,
     updateDisplayName,
+    refreshData,
   ]);
 
   return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;

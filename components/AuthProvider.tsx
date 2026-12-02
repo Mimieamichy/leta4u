@@ -54,6 +54,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     if (!configured) return;
+    try {
+      await fetch("/api/auth/signout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+    } catch {
+      // Fallback to local signOut if network fails
+    }
     const supabase = createSupabaseBrowserClient();
     await supabase.auth.signOut();
     setUser(null);
