@@ -1029,35 +1029,44 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         if (targetRemote.authorId !== authUser.id && !isOwner) return false;
 
         const supabase = createSupabaseBrowserClient();
-        const { error: entryError } = await supabase
-          .from("entries")
-          .update({
-            type: primaryType,
-            title: (input.title ?? "").trim(),
-            body: (input.body ?? "").replace(/\r\n/g, "\n"),
-            updated_at: now,
-          })
-          .eq("id", entryId);
+        const existingById = new Map(
+          targetRemote.attachments.map((att) => [att.id, att])
+        );
+        const nextIds = new Set(attachments.map((att) => att.id));
 
-        if (entryError) {
-          console.error("Failed to update entry:", entryError.message);
-          return false;
+        const removedIds = targetRemote.attachments
+          .filter((att) => !nextIds.has(att.id))
+          .map((att) => att.id);
+        const addedAttachments = attachments.filter(
+          (att) => !existingById.has(att.id)
+        );
+        const captionUpdates = attachments.filter((att) => {
+          const prev = existingById.get(att.id);
+          return prev && (prev.caption ?? null) !== (att.caption ?? null);
+        });
+
+        const tasks: Array<PromiseLike<{ error: { message: string } | null }>> = [
+          supabase
+            .from("entries")
+            .update({
+              type: primaryType,
+              title: (input.title ?? "").trim(),
+              body: (input.body ?? "").replace(/\r\n/g, "\n"),
+              updated_at: now,
+            })
+            .eq("id", entryId),
+        ];
+
+        if (removedIds.length > 0) {
+          tasks.push(
+            supabase.from("attachments").delete().in("id", removedIds)
+          );
         }
 
-        const { error: delError } = await supabase
-          .from("attachments")
-          .delete()
-          .eq("entry_id", entryId);
-        if (delError) {
-          console.error("Failed to clear old attachments:", delError.message);
-          return false;
-        }
-
-        if (attachments.length > 0) {
-          const { error: insError } = await supabase
-            .from("attachments")
-            .insert(
-              attachments.map((att) => ({
+        if (addedAttachments.length > 0) {
+          tasks.push(
+            supabase.from("attachments").insert(
+              addedAttachments.map((att) => ({
                 id: att.id,
                 entry_id: entryId,
                 kind: att.kind,
@@ -1066,11 +1075,24 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
                 caption: att.caption ?? null,
                 duration_sec: att.durationSec ?? null,
               }))
-            );
-          if (insError) {
-            console.error("Failed to save attachments:", insError.message);
-            return false;
-          }
+            )
+          );
+        }
+
+        for (const att of captionUpdates) {
+          tasks.push(
+            supabase
+              .from("attachments")
+              .update({ caption: att.caption ?? null })
+              .eq("id", att.id)
+          );
+        }
+
+        const results = await Promise.all(tasks);
+        const failed = results.find((r) => r.error);
+        if (failed?.error) {
+          console.error("Failed to update entry:", failed.error.message);
+          return false;
         }
 
         setRemoteState((prev) => ({

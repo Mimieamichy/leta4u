@@ -1,6 +1,6 @@
 export const MAX_IMAGES_PER_ENTRY = 10;
 export const MAX_IMAGE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
-export const MAX_IMAGE_LONG_EDGE = 2000;
+export const MAX_IMAGE_LONG_EDGE = 1280;
 
 const SUPPORTED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
@@ -152,7 +152,7 @@ export async function processImageForUpload(
     ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
 
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.86)
+      canvas.toBlob(resolve, "image/jpeg", 0.78)
     );
 
     if (!blob || blob.size === 0) {
