@@ -51,7 +51,10 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${instrumentSerif.variable} h-full`}
     >
-      <body className="min-h-full flex flex-col bg-[#F0E5DB] text-[#474329]">
+      <body
+        suppressHydrationWarning
+        className="min-h-full flex flex-col bg-[#F0E5DB] text-[#474329]"
+      >
         <AuthProvider>
           <DemoProvider>{children}</DemoProvider>
         </AuthProvider>
