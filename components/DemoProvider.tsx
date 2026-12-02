@@ -287,13 +287,15 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     if (!useRemote || !authUser) return;
     try {
       const supabase = createSupabaseBrowserClient();
+
+      // Phase 1: Fetch lightweight journal structure & text entries first so
+      // journals render immediately even on slower mobile connections.
       const [
         journalsRes,
         membersRes,
         invitationsRes,
         daysRes,
         entriesRes,
-        attachmentsRes,
         profilesRes,
       ] = await Promise.all([
         supabase.from("journals").select("*").order("updated_at", { ascending: false }),
@@ -301,21 +303,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         supabase.from("journal_invitations").select("*").is("accepted_at", null),
         supabase.from("journal_days").select("*").order("day_number", { ascending: true }),
         supabase.from("entries").select("*").order("created_at", { ascending: true }),
-        supabase.from("attachments").select("*"),
         supabase.from("profiles").select("*"),
       ]);
 
-      const queryError =
-        journalsRes.error ||
-        membersRes.error ||
-        invitationsRes.error ||
-        daysRes.error ||
-        entriesRes.error ||
-        attachmentsRes.error ||
-        profilesRes.error;
-      if (queryError) {
-        console.error("Failed to fetch journal data:", queryError.message);
-        return;
+      if (journalsRes.error) {
+        console.error("Failed to fetch journals:", journalsRes.error.message);
       }
 
       const profileMap: Record<string, DemoUser> = {};
@@ -344,6 +336,95 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       }
       setRemoteProfiles(profileMap);
 
+      setRemoteState((prev) => {
+        const prevAttsByEntry = new Map(
+          prev.entries.map((e) => [e.id, e.attachments])
+        );
+
+        return {
+          currentUserId: authUser.id,
+          journals: journalsRes.error
+            ? prev.journals
+            : (journalsRes.data ?? []).map((j) => ({
+                id: j.id as string,
+                ownerId: j.owner_id as string,
+                title: j.title as string,
+                description: (j.description as string) ?? "",
+                coverGradient:
+                  (j.cover_image as string) ||
+                  "linear-gradient(145deg, #474329 0%, #5c5738 55%, #FC75B4 100%)",
+                privacy: j.privacy as JournalPrivacy,
+                createdAt: j.created_at as string,
+                updatedAt: j.updated_at as string,
+              })),
+          members: membersRes.error
+            ? prev.members
+            : (membersRes.data ?? []).map((m) => {
+                const prof = profileMap[m.user_id as string];
+                return {
+                  id: m.id as string,
+                  journalId: m.journal_id as string,
+                  userId: m.user_id as string,
+                  displayName: prof?.displayName ?? "Member",
+                  email: prof?.email ?? "",
+                  role: m.role as JournalRole,
+                  joinedAt: m.joined_at as string,
+                };
+              }),
+          invitations: invitationsRes.error
+            ? prev.invitations
+            : (invitationsRes.data ?? []).map((inv) => ({
+                id: inv.id as string,
+                journalId: inv.journal_id as string,
+                email: inv.email as string,
+                invitedBy: inv.invited_by as string,
+                role: inv.role as Exclude<JournalRole, "owner">,
+                status: inv.accepted_at ? "accepted" : "pending",
+                createdAt: inv.created_at as string,
+                expiresAt: inv.expires_at as string,
+              })),
+          days: daysRes.error
+            ? prev.days
+            : (daysRes.data ?? []).map((d) => ({
+                id: d.id as string,
+                journalId: d.journal_id as string,
+                date: d.date as string,
+                dayNumber: d.day_number as number,
+                title: (d.title as string) ?? "",
+                summary: (d.summary as string) ?? "",
+                createdAt: d.created_at as string,
+              })),
+          entries: entriesRes.error
+            ? prev.entries
+            : (entriesRes.data ?? []).map((e) => ({
+                id: e.id as string,
+                journalId: e.journal_id as string,
+                dayId: e.day_id as string,
+                authorId: e.author_id as string,
+                type: e.type as JournalEntry["type"],
+                title: (e.title as string) ?? "",
+                body: (e.body as string) ?? "",
+                attachments: prevAttsByEntry.get(e.id as string) ?? [],
+                createdAt: e.created_at as string,
+                updatedAt: e.updated_at as string,
+              })),
+        };
+      });
+
+      setLoadedRemoteUserId(authUser.id);
+      lastRemoteFetchRef.current = Date.now();
+
+      // Phase 2: Fetch media attachments separately so large base64 payloads
+      // never block or fail the initial journal list load on mobile.
+      const attachmentsRes = await supabase.from("attachments").select("*");
+      if (attachmentsRes.error) {
+        console.error(
+          "Failed to fetch attachments:",
+          attachmentsRes.error.message
+        );
+        return;
+      }
+
       const attsByEntry = new Map<string, Attachment[]>();
       for (const a of attachmentsRes.data ?? []) {
         const list = attsByEntry.get(a.entry_id as string) ?? [];
@@ -360,65 +441,13 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         attsByEntry.set(a.entry_id as string, list);
       }
 
-      setRemoteState({
-        currentUserId: authUser.id,
-        journals: (journalsRes.data ?? []).map((j) => ({
-          id: j.id as string,
-          ownerId: j.owner_id as string,
-          title: j.title as string,
-          description: (j.description as string) ?? "",
-          coverGradient:
-            (j.cover_image as string) ||
-            "linear-gradient(145deg, #474329 0%, #5c5738 55%, #FC75B4 100%)",
-          privacy: j.privacy as JournalPrivacy,
-          createdAt: j.created_at as string,
-          updatedAt: j.updated_at as string,
+      setRemoteState((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => ({
+          ...e,
+          attachments: attsByEntry.get(e.id) ?? [],
         })),
-        members: (membersRes.data ?? []).map((m) => {
-          const prof = profileMap[m.user_id as string];
-          return {
-            id: m.id as string,
-            journalId: m.journal_id as string,
-            userId: m.user_id as string,
-            displayName: prof?.displayName ?? "Member",
-            email: prof?.email ?? "",
-            role: m.role as JournalRole,
-            joinedAt: m.joined_at as string,
-          };
-        }),
-        invitations: (invitationsRes.data ?? []).map((inv) => ({
-          id: inv.id as string,
-          journalId: inv.journal_id as string,
-          email: inv.email as string,
-          invitedBy: inv.invited_by as string,
-          role: inv.role as Exclude<JournalRole, "owner">,
-          status: inv.accepted_at ? "accepted" : "pending",
-          createdAt: inv.created_at as string,
-          expiresAt: inv.expires_at as string,
-        })),
-        days: (daysRes.data ?? []).map((d) => ({
-          id: d.id as string,
-          journalId: d.journal_id as string,
-          date: d.date as string,
-          dayNumber: d.day_number as number,
-          title: (d.title as string) ?? "",
-          summary: (d.summary as string) ?? "",
-          createdAt: d.created_at as string,
-        })),
-        entries: (entriesRes.data ?? []).map((e) => ({
-          id: e.id as string,
-          journalId: e.journal_id as string,
-          dayId: e.day_id as string,
-          authorId: e.author_id as string,
-          type: e.type as JournalEntry["type"],
-          title: (e.title as string) ?? "",
-          body: (e.body as string) ?? "",
-          attachments: attsByEntry.get(e.id as string) ?? [],
-          createdAt: e.created_at as string,
-          updatedAt: e.updated_at as string,
-        })),
-      });
-      lastRemoteFetchRef.current = Date.now();
+      }));
     } catch (err) {
       console.error(
         "Failed to load journal data:",
@@ -430,7 +459,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   }, [useRemote, authUser]);
 
   useEffect(() => {
-    if (!useRemote || !authUser) return;
+    if (!useRemote || !authUser) {
+      setRemoteState(EMPTY_SUPABASE_STATE);
+      setLoadedRemoteUserId(null);
+      return;
+    }
     void refreshData();
   }, [useRemote, authUser?.id, refreshData]);
 
